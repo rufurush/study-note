@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>保育士試験ノート</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#17664e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+:root{color-scheme:light dark;--bg:#f5f7f6;--card:#fff;--text:#1d2925;--sub:#5a6963;--line:#cfd8d4;--main:#17664e;--on:#fff;--soft:#e2f0ea;--ng:#b3261e;--ngsoft:#fbe9e7}
+@media(prefers-color-scheme:dark){:root{--bg:#141a18;--card:#1e2623;--text:#e8eeeb;--sub:#a5b3ad;--line:#3c4844;--main:#7fd1b3;--on:#10231c;--soft:#243d34;--ng:#ffb4ab;--ngsoft:#46231f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.8 "Hiragino Sans","Noto Sans JP",sans-serif}
+header,main{max-width:760px;margin:auto;padding:16px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1{font-size:1.15rem;margin:0}h2{font-size:1.1rem;margin:0 0 12px}h3{font-size:1rem;margin:0 0 6px}
+button,input,textarea,select{font:inherit;color:inherit}
+button{min-height:44px;padding:6px 16px;border:1px solid var(--line);border-radius:8px;background:var(--card);cursor:pointer}
+button.primary{background:var(--main);border-color:var(--main);color:var(--on);font-weight:600}
+button.danger{color:var(--ng)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--main);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+.sub{color:var(--sub);font-size:.875rem}
+.item{display:block;width:100%;text-align:left;padding:12px 16px;margin-bottom:8px}
+.text{white-space:pre-wrap;overflow-wrap:anywhere}
+.choice{display:flex;gap:12px;align-items:flex-start;padding:10px 14px;margin:8px 0;border:1px solid var(--line);border-radius:8px;background:var(--card);cursor:pointer}
+.choice input{margin-top:.5em;accent-color:var(--main)}
+.choice:has(input:checked){border-color:var(--main)}
+.choice.right{background:var(--soft);border-color:var(--main)}
+.choice.miss{background:var(--ngsoft);border-color:var(--ng)}
+.result{font-size:1.2rem;font-weight:700;margin:20px 0 12px}
+.memo{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px}
+label.field{display:block;margin:16px 0;font-weight:600}
+.field input,.field textarea,.field select{display:block;width:100%;margin-top:4px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-weight:400}
+.error{color:var(--ng);font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+.grid .item{margin:0}
+.title{font-weight:600}
+.year{margin-bottom:20px}
+.crumbs{font-size:.875rem;margin-bottom:12px}
+.crumbs a{color:var(--main);display:inline-block;padding:6px 0}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:16px}
+.tabs [aria-pressed=true]{background:var(--main);border-color:var(--main);color:var(--on);font-weight:600}
+details.memo{margin-bottom:8px}summary{cursor:pointer}details[open] summary{margin-bottom:12px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><h1>保育士試験ノート</h1><button id="home">科目一覧</button></header>
+<main id="app"></main>
+<input id="file" type="file" accept=".json,application/json" hidden aria-label="バックアップファイル">
+<script>
+const KEY = 'hoikushi-note-v1';
+const SUBJECTS = ['保育原理', '教育原理', '社会的養護', '子ども家庭福祉', '社会福祉', '保育の心理学', '子どもの保健', '子どもの食と栄養', '保育実習理論'];
+const EXAMS = ['令和8年後期', '令和8年前期', '令和7年後期', '令和7年前期', '令和6年後期'];
+const SEED = [];
+
+const app = document.getElementById('app');
+function el(tag, props = {}, ...kids) {
+  const n = Object.assign(document.createElement(tag), props);
+  n.append(...kids);
+  return n;
+}
+const btn = (text, onclick, className = '') => el('button', {type: 'button', textContent: text, onclick, className});
+
+const allExams = subject => [...new Set([...EXAMS, ...questions.filter(q => q.subject === subject).map(q => q.exam)])];
+// 科目の欄がなかった最初の版のデータを、今の形に直す
+function upgrade(d) {
+  if (!Array.isArray(d)) return d;
+  return d.map(q => {
+    if (!q || typeof q.exam !== 'string' || q.subject !== undefined) return q;
+    const text = q.exam.normalize('NFKC'), subject = SUBJECTS.find(s => text.includes(s));
+    const rest = (subject ? text.replace(subject, '') : text).replace(/\s+/g, '');
+    return {...q, subject: subject ?? '保育の心理学', exam: rest || '試験回なし'};
+  });
+}
+function valid(d) {
+  return Array.isArray(d) && d.every(q => q && ['id', 'exam', 'number', 'body', 'memo'].every(k => typeof q[k] === 'string') && SUBJECTS.includes(q.subject)
+    && Array.isArray(q.choices) && q.choices.every(c => typeof c === 'string')
+    && Array.isArray(q.answers) && q.answers.every(a => Number.isInteger(a)) && ['undefined', 'string'].includes(typeof q.answerText)
+    && Array.isArray(q.history) && q.history.every(h => h && typeof h.ok === 'boolean'));
+}
+let questions;
+function load() {
+  const raw = localStorage.getItem(KEY);
+  if (raw === null) return structuredClone(SEED);
+  const d = upgrade(JSON.parse(raw));
+  if (!valid(d)) throw new Error('invalid data');
+  return d;
+}
+// 保存に成功したときだけ画面側のデータも更新する
+function commit(next) {
+  try { localStorage.setItem(KEY, JSON.stringify(next)); }
+  catch { alert('保存できませんでした。ブラウザの空き容量や設定を確認してください。'); return false; }
+  questions = next;
+  return true;
+}
+const replace = q => commit(questions.map(x => x.id === q.id ? q : x));
+const isWrong = q => q.history.length > 0 && !q.history.at(-1).ok;
+
+// 「1 …」「2 …」と番号付きなら番号で区切り、番号がなければ1行を1つの選択肢とみなす
+function parseChoices(text) {
+  // PDFから貼ると「1 ○ × 2 × ○」のように1行につながるので、記号だけの行は番号の前で分ける
+  const lines = text.split('\n').flatMap(s => /^[\s\d○〇×✕ア-ンA-Z]+$/.test(s) ? s.split(/\s+(?=\d+\s)/) : [s]).map(s => s.trim()).filter(Boolean);
+  const head = s => s.normalize('NFKC').match(/^(\d+)[\s.、):]+/);
+  if (!lines.length || head(lines[0])?.[1] !== '1') return lines;
+  const out = [];
+  for (const s of lines) {
+    const m = head(s);
+    if (m && Number(m[1]) === out.length + 1) out.push(s.replace(/^[0-9０-９]+[\s.．、)）:：]+/, ''));
+    else out[out.length - 1] += s;
+  }
+  return out;
+}
+// 正答は入力した文章のまま保存する。番号だけのときは自動で正誤を判定できるよう、番号も取り出しておく
+function parseAnswers(text) {
+  const t = text.normalize('NFKC');
+  const numbers = /^[\d\s,、.・]*$/.test(t) ? (t.match(/\d+/g) || []).map(Number) : [];
+  return {answers: [...new Set(numbers)].sort((a, b) => a - b), answerText: text.trim()};
+}
+const answerLabel = q => q.answerText || q.answers.join('、');
+
+function show(...nodes) { app.replaceChildren(...nodes); scrollTo(0, 0); }
+
+// ---- 画面の移動（ブラウザの「戻る」も使えるように、場所をURLの#以降で表す） ----
+const path = (...p) => '#/' + p.map(encodeURIComponent).join('/');
+function go(hash, replaceCurrent = false) {
+  if (location.hash === hash) render();
+  else if (replaceCurrent) location.replace(hash);
+  else location.hash = hash;
+}
+function render() {
+  if (!questions) return;
+  const [page, a, b] = location.hash.slice(2).split('/').map(decodeURIComponent);
+  const subject = SUBJECTS[a], q = questions.find(x => x.id === a);
+  if (page === 'subject' && subject) subjectPage(subject);
+  else if (page === 'exams' && subject) examsPage(subject);
+  else if (page === 'exam' && subject && b) examPage(subject, b);
+  else if (page === 'wrong' && subject) wrongPage(subject);
+  else if (page === 'notes' && subject) notesPage(subject);
+  else if (page === 'q' && q) questionPage(q, b === 'note');
+  else if (page === 'edit' && q) edit(q);
+  else if (page === 'new' && subject) edit(null, subject, b);
+  else home();
+}
+const num = subject => SUBJECTS.indexOf(subject);
+const inSubject = subject => questions.filter(q => q.subject === subject);
+const inExam = (subject, exam) => inSubject(subject).filter(q => q.exam === exam)
+  .sort((x, y) => x.number.localeCompare(y.number, 'ja', {numeric: true}));
+
+function crumbs(...links) {
+  const nav = el('nav', {className: 'crumbs'});
+  nav.setAttribute('aria-label', '現在の場所');
+  [['科目一覧', '#/'], ...links].forEach(([text, href], i) => {
+    if (i) nav.append(' › ');
+    nav.append(href ? el('a', {href, textContent: text}) : el('span', {textContent: text}));
+  });
+  return nav;
+}
+const subjectLink = s => [s, path('subject', num(s))];
+const examLink = (s, e) => [e, path('exam', num(s), e)];
+
+function card(title, sub, hash) {
+  const b = btn('', () => go(hash), 'item');
+  b.append(el('div', {className: 'title', textContent: title}), el('div', {className: 'sub', textContent: sub}));
+  return b;
+}
+function questionCard(q, withExam) {
+  const status = !q.history.length ? '未回答' : `前回 ${isWrong(q) ? '不正解' : '正解'}・${q.history.length}回解答`;
+  return card(`${withExam ? q.exam + ' ' : ''}問${q.number}`, `${status}｜${q.body.replace(/\s+/g, ' ').slice(0, 50)}…`, path('q', q.id));
+}
+
+function home() {
+  show(el('h2', {textContent: '科目を選ぶ'}),
+    el('div', {className: 'grid'}, ...SUBJECTS.map((s, i) => card(s, `${inSubject(s).length}問`, path('subject', i)))),
+    el('div', {className: 'row'}, btn('バックアップを保存', exportData), btn('バックアップから戻す', () => document.getElementById('file').click())));
+}
+
+function subjectPage(s) {
+  const all = inSubject(s);
+  show(crumbs([s]), el('h2', {textContent: s}),
+    card('問題', `年度と前期・後期を選んで解く（${all.length}問）`, path('exams', num(s))),
+    card('体系', `この科目の体系をまとめて見る（${all.filter(q => q.memo).length}件）`, path('notes', num(s))),
+    card('間違えた問題', `前回間違えた問題だけ解き直す（${all.filter(isWrong).length}問）`, path('wrong', num(s))));
+}
+
+function examsPage(s) {
+  const exams = allExams(s);
+  const years = [...new Set(exams.map(e => e.replace(/[前後]期$/, '')))];
+  show(crumbs(subjectLink(s), ['問題']), el('h2', {textContent: '年度と前期・後期を選ぶ'}),
+    ...years.map(y => el('section', {className: 'year'}, el('h3', {textContent: y}),
+      el('div', {className: 'grid'}, ...exams.filter(e => e.replace(/[前後]期$/, '') === y)
+        .map(e => card(e.slice(y.length) || e, `${inExam(s, e).length}問`, path('exam', num(s), e)))))));
+}
+
+function examPage(s, e) {
+  const items = inExam(s, e);
+  show(crumbs(subjectLink(s), ['問題', path('exams', num(s))], [e]), el('h2', {textContent: `${e} ${s}`}),
+    ...items.map(q => questionCard(q)),
+    ...(items.length ? [] : [el('p', {textContent: 'まだ問題がありません。下のボタンから追加できます。'})]),
+    el('div', {className: 'row'}, btn('この試験に問題を追加', () => go(path('new', num(s), e)), 'primary')));
+}
+
+function wrongPage(s) {
+  const items = inSubject(s).filter(isWrong);
+  show(crumbs(subjectLink(s), ['間違えた問題']), el('h2', {textContent: '間違えた問題'}),
+    ...items.map(q => questionCard(q, true)),
+    ...(items.length ? [] : [el('p', {textContent: '間違えた問題はありません。'})]));
+}
+
+function notesPage(s) {
+  const items = inSubject(s).filter(q => q.memo);
+  show(crumbs(subjectLink(s), ['体系']), el('h2', {textContent: `${s}の体系`}),
+    ...items.map(q => {
+      const lines = q.memo.split('\n').map(x => x.trim()).filter(Boolean);
+      const title = (lines.find(x => x.startsWith('■')) ?? lines[0]).replace(/^■\s*/, '');
+      return el('details', {className: 'memo'},
+        el('summary', {}, el('span', {className: 'title', textContent: title}), el('div', {className: 'sub', textContent: `${q.exam} 問${q.number}`})),
+        el('div', {className: 'text', textContent: q.memo}),
+        el('div', {className: 'row'}, btn('この問題を解く', () => go(path('q', q.id)))));
+    }),
+    ...(items.length ? [] : [el('p', {textContent: 'まだ体系がありません。各問題の「体系」から書けます。'})]));
+}
+
+function questionPage(q, noteFirst) {
+  const need = q.answers.length, inputs = [], labels = [];
+  const check = btn('答え合わせ', () => auto ? answer(picked().join() === q.answers.join()) : reveal(), 'primary');
+  // 番号で判定できない正答は、答えを見て自分で○×を付ける
+  const auto = need > 0 && q.answers.every(n => n >= 1 && n <= q.choices.length);
+  const hasAnswer = need > 0 || !!q.answerText;
+  const guide = auto ? `${need}つ選ぶ` : hasAnswer ? '答えを考えてから「答えを見る」を押し、自分で○×を付けます。' : '正答が未登録です。「編集」から入力できます。';
+  const picked = () => inputs.flatMap((x, i) => x.checked ? [i + 1] : []);
+  q.choices.forEach((c, i) => {
+    const input = el('input', {type: need > 1 ? 'checkbox' : 'radio', name: 'choice', onchange: () => { if (auto) check.disabled = picked().length !== need; }});
+    inputs.push(input);
+    labels.push(el('label', {className: 'choice'}, input, el('span', {className: 'text', textContent: `${i + 1}　${c}`})));
+  });
+  if (!auto) check.textContent = '答えを見る';
+  check.disabled = auto || !hasAnswer;
+  const after = el('div');
+  after.setAttribute('aria-live', 'polite');
+  const problem = el('section', {}, el('div', {className: 'text', textContent: q.body}),
+    el('p', {className: hasAnswer ? 'sub' : 'error', textContent: guide}), ...labels, el('div', {className: 'row'}, check), after);
+  const note = el('section', {}, el('div', {className: 'memo text', textContent: q.memo || 'まだ書かれていません。下の「編集」から書けます。'}));
+  const tabs = [btn('問題', () => select(false)), btn('体系', () => select(true))];
+  function select(showNote) {
+    problem.hidden = showNote;
+    note.hidden = !showNote;
+    tabs.forEach((t, i) => t.setAttribute('aria-pressed', String(!!i === showNote)));
+  }
+  select(noteFirst);
+  show(crumbs(subjectLink(q.subject), examLink(q.subject, q.exam), [`問${q.number}`]),
+    el('h2', {textContent: `${q.exam} ${q.subject} 問${q.number}`}),
+    el('div', {className: 'tabs'}, ...tabs), problem, note,
+    el('div', {className: 'row'}, btn('編集', () => go(path('edit', q.id)))));
+
+  function reveal() {
+    check.disabled = true;
+    after.append(el('div', {className: 'result', textContent: `正答：${answerLabel(q)}`}),
+      el('div', {className: 'row'}, btn('○ 合っていた', () => answer(true)), btn('× 間違えた', () => answer(false))));
+  }
+  function answer(ok) {
+    const p = picked();
+    if (!replace({...q, history: [...q.history, {at: new Date().toISOString(), picked: p, ok}]})) return;
+    check.disabled = true;
+    inputs.forEach((x, i) => {
+      x.disabled = true;
+      if (q.answers.includes(i + 1)) labels[i].classList.add('right');
+      else if (x.checked) labels[i].classList.add('miss');
+    });
+    after.replaceChildren(
+      el('div', {className: 'result', textContent: `${ok ? '○ 正解' : '× 不正解'}（正答：${answerLabel(q)}）`}),
+      el('div', {className: 'row'}, btn('この問題の体系を見る', () => { select(true); scrollTo(0, 0); }, 'primary'),
+        btn('もう一度解く', () => go(path('q', q.id))), btn('問題一覧へ', () => go(examLink(q.subject, q.exam)[1]))));
+  }
+}
+
+function edit(q, subject, exam) {
+  const field = (label, c, hint) => el('label', {className: 'field'}, label, ...(hint ? [el('div', {className: 'sub', textContent: hint})] : []), c);
+  const area = (value, rows) => el('textarea', {rows, value});
+  const pick = (options, value) => {
+    const s = el('select', {}, ...options.map(o => el('option', {value: o, textContent: o})));
+    s.value = value;
+    return s;
+  };
+  const s0 = q?.subject ?? subject, e0 = q?.exam ?? exam ?? EXAMS[0];
+  const subj = pick(SUBJECTS, s0), ex = pick([...new Set([...allExams(s0), e0])], e0);
+  const number = el('input', {value: q?.number ?? ''}), answers = el('input', {value: q ? q.answerText || q.answers.join(',') : ''});
+  const body = area(q?.body ?? '', 10), memo = area(q?.memo ?? '', 14);
+  const choices = area(q ? q.choices.map((c, i) => `${i + 1} ${c}`).join('\n') : '', 6);
+  const error = el('p', {className: 'error'});
+  error.setAttribute('role', 'alert');
+  function save() {
+    const c = parseChoices(choices.value), a = parseAnswers(answers.value);
+    error.textContent = !number.value.trim() || !body.value.trim() ? '問番号と問題文を入力してください。' : '';
+    if (error.textContent) return;
+    const next = {id: q?.id ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`, subject: subj.value, exam: ex.value,
+      number: number.value.normalize('NFKC').trim().replace(/^問\s*/, ''), body: body.value.trim(), choices: c, ...a, memo: memo.value.trimEnd(), history: q?.history ?? []};
+    if (q ? replace(next) : commit([...questions, next])) go(path('q', next.id), true);
+  }
+  function remove() {
+    if (confirm('この問題と体系、解答記録を削除しますか？') && commit(questions.filter(x => x.id !== q.id))) go(examLink(q.subject, q.exam)[1], true);
+  }
+  show(crumbs(subjectLink(s0), examLink(s0, e0), [q ? '編集' : '追加']), el('h2', {textContent: q ? '問題を編集' : '問題を追加'}),
+    field('科目', subj), field('試験', ex), field('問番号', number),
+    field('問題文', body, '語群やA〜Dの文も、ここに入れます。'),
+    field('選択肢', choices, '1行に1つ。「1 …」のような番号付きのまま貼り付けられます。選択肢がなければ空欄で大丈夫です。'),
+    field('正答', answers, '入力した文章をそのまま保存します。「2」「1,2,5」のように番号だけなら、自動で答え合わせします。'),
+    field('体系（後からでも書けます）', memo), error,
+    el('div', {className: 'row'}, btn('保存', save, 'primary'),
+      btn('やめる', () => go(q ? path('q', q.id) : examLink(s0, e0)[1], true)), ...(q ? [btn('削除', remove, 'danger')] : [])));
+}
+
+function exportData() {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(questions, null, 2)], {type: 'application/json'}));
+  el('a', {href: url, download: `保育士試験ノート_${new Date().toLocaleDateString('sv-SE')}.json`}).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+document.getElementById('file').onchange = async e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  let d;
+  try { d = upgrade(JSON.parse(await f.text())); } catch { /* 下の検証で弾く */ }
+  if (!valid(d)) return alert('このファイルは読み込めませんでした。');
+  if (confirm(`今の${questions.length}問を、バックアップの${d.length}問に置き換えますか？`) && commit(d)) go('#/');
+};
+document.getElementById('home').onclick = () => go('#/');
+addEventListener('hashchange', render);
+
+try { questions = load(); render(); }
+catch { show(el('p', {className: 'error', textContent: '保存データを読み込めませんでした。データは消さずに残してあります。'})); }
+</script>
+<script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');</script>
+</body>
+</html>
